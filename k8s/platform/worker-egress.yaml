@@ -66,7 +66,9 @@ spec:
               - 203.0.113.0/24
               - 224.0.0.0/4
               - 240.0.0.0/4
-              - 81.88.23.71/32
+              # Our own servers, the same list as OWN_ADDRESSES in api/src/ssrf.ts (a test checks it):
+              - 81.88.23.71/32      # one.com, until it is wiped (December 2026)
+              - 135.116.85.0/32     # Azure, from December 2026
       ports:
         - protocol: TCP
           port: 443
