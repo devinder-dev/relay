@@ -4,7 +4,11 @@ import { isIP } from "node:net";
 import ipaddr from "ipaddr.js";
 import { invalidEndpointUrl } from "./errors.ts";
 
-const VPS_ADDRESS = "81.88.23.71";
+// Our own servers' public addresses. A webhook sent there would come back in through our own
+// Traefik, so they are refused like private addresses. During the move to Azure (December 2026)
+// both servers are listed; one.com's goes once that server is wiped. The worker's NetworkPolicy
+// (k8s/platform/worker-egress.yaml) blocks the same addresses, and a test keeps the two lists equal.
+export const OWN_ADDRESSES: ReadonlySet<string> = new Set(["81.88.23.71", "135.116.85.0"]);
 const GLOBAL_UNICAST_V6 = ipaddr.IPv6.parseCIDR("2000::/3");
 const PUBLIC_MESSAGE = "Endpoint URL must point only to public internet addresses";
 export type Lookup = (hostname: string) => Promise<string[]>;
@@ -80,7 +84,7 @@ export function allAddressesPublic(addresses: string[]): boolean {
   for (const address of addresses) {
     try {
       const parsed = ipaddr.process(address);
-      if (parsed.range() !== "unicast" || parsed.toString() === VPS_ADDRESS) return false;
+      if (parsed.range() !== "unicast" || OWN_ADDRESSES.has(parsed.toString())) return false;
       if (parsed instanceof ipaddr.IPv6 && !parsed.match(GLOBAL_UNICAST_V6)) return false;
     } catch {
       return false;
