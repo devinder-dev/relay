@@ -30,9 +30,9 @@ for (const host of ["localhost", "LOCALHOST.", "intranet", "db.relay.svc.cluster
 
 // Step 2: literals bypass DNS, including addresses normalized by the URL parser.
 for (const host of ["127.0.0.1", "0x7f.1", "2130706433", "127.1", "0", "10.43.0.1", "169.254.169.254",
-  "100.64.0.1", "81.88.23.71", "[::1]", "[::]", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]",
+  "100.64.0.1", "[::1]", "[::]", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]",
   "[::127.0.0.1]", "[::10.0.0.1]", "[1::1]", "[4000::1]", "[fe80::1]", "[fd00::1]",
-  "[64:ff9b::7f00:1]", "[64:ff9b:1::1]", "[2002:7f00:1::]", "[2001::1]", "[2001:db8::1]", "[::ffff:81.88.23.71]",
+  "[64:ff9b::7f00:1]", "[64:ff9b:1::1]", "[2002:7f00:1::]", "[2001::1]", "[2001:db8::1]",
   "135.116.85.0", "[::ffff:135.116.85.0]", "[::ffff:8774:5500]"]) {
   test(`refuses literal ${host} without lookup`, async () => {
     let calls = 0;
@@ -43,11 +43,8 @@ for (const host of ["127.0.0.1", "0x7f.1", "2130706433", "127.1", "0", "10.43.0.
 // Our own servers are refused by name too, while a neighbouring address stays public.
 test("a name that resolves to our Azure server is refused", () =>
   refused("https://example.com/", PUBLIC, async () => ["135.116.85.0"]));
-test("a name that resolves to our one.com server is refused", () =>
-  refused("https://example.com/", PUBLIC, async () => ["81.88.23.71"]));
 test("addresses next to our own are still public", () => {
   expect(allAddressesPublic(["135.116.85.1"])).toBe(true);
-  expect(allAddressesPublic(["81.88.23.70"])).toBe(true);
 });
 // The worker's NetworkPolicy must block exactly the addresses the API refuses: a server added
 // to one list and forgotten in the other would leave one layer open.

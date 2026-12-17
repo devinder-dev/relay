@@ -5,10 +5,11 @@ import ipaddr from "ipaddr.js";
 import { invalidEndpointUrl } from "./errors.ts";
 
 // Our own servers' public addresses. A webhook sent there would come back in through our own
-// Traefik, so they are refused like private addresses. During the move to Azure (December 2026)
-// both servers are listed; one.com's goes once that server is wiped. The worker's NetworkPolicy
+// Traefik, so they are refused like private addresses. Today only the Azure VM; one.com's old
+// address was removed after that server was wiped (17 Dec 2026), because it goes to someone else.
+// A new server's address joins this set before its cutover. The worker's NetworkPolicy
 // (k8s/platform/worker-egress.yaml) blocks the same addresses, and a test keeps the two lists equal.
-export const OWN_ADDRESSES: ReadonlySet<string> = new Set(["81.88.23.71", "135.116.85.0"]);
+export const OWN_ADDRESSES: ReadonlySet<string> = new Set(["135.116.85.0"]);
 const GLOBAL_UNICAST_V6 = ipaddr.IPv6.parseCIDR("2000::/3");
 const PUBLIC_MESSAGE = "Endpoint URL must point only to public internet addresses";
 export type Lookup = (hostname: string) => Promise<string[]>;
