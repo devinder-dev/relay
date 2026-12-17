@@ -142,6 +142,11 @@ ssh relay 'kubectl --kubeconfig ~/.kube/config apply --dry-run=server -f -' < k8
 ssh relay 'kubectl --kubeconfig ~/.kube/config apply -f -' < k8s/platform/deployer.yaml
 ```
 
+On a new cluster the dry run of `deployer.yaml` fails with `namespaces "relay" not found`: the
+file creates the namespace and puts objects in it, and a dry run saves nothing. Apply only its
+Namespace document first, then dry-run and apply the whole file (seen on the Azure rebuild,
+16 Dec 2026).
+
 ## How `k8s/app/` gets applied: the deploy path
 
 ```

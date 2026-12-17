@@ -1,35 +1,45 @@
 # Rebuilding the server
 
-How to get from a fresh VPS back to a running cluster, in order. Every setting that lives on the
-server is in this folder or in `k8s/`. Only the web panels (one.com, get.tech) and GitHub's
-settings are outside git.
+How to get from a fresh server back to a running cluster, in order. Every setting that lives on
+the server is in this folder or in `k8s/`. The VM itself is Terraform in our `server` repo; only
+get.tech's DNS panel and GitHub's settings are outside git. Since 16 Dec 2026 the server is an
+Azure VM ([decision 0009](../../docs/decisions/0009-move-to-azure-for-students.md)); until then it
+was a one.com VPS.
 
 Copy a file to the server with `ssh relay 'cat > /tmp/<name>' < infra/server/<name>`, then
 run the command shown on the server. Commands that ask questions (`adduser`, the first `sudo`)
 run alone, never inside a pasted block.
 
-## 1. Outside the server (web panels)
+## 1. Outside the server
 
-- **one.com:** a VPS with Ubuntu 26.04 (4 vCPU, 8 GB). Two-step login on the account.
-- **one.com network firewall:** exactly three rules, IPv4 TCP 22, 80 and 443. No `All` rule
-  and nothing for IPv6. ufw can't filter ports that Kubernetes publishes (NodePorts), so this
-  firewall is the only thing blocking them. When changing rules, add the new one before
-  deleting an old one, so SSH never drops. Check from outside, both ways: 22, 80 and 443 must
-  answer AND 30795 must not. A check that only expects a failure can't tell a blocked port from
-  a broken command. macOS: `nc -z -G 3 <vps-ip> <port>`; Linux (netcat-openbsd has no `-G`,
-  so there it fails before connecting): `nc -z -w 3 <vps-ip> <port>`.
-- **get.tech DNS:** A records `api`, `cdn` and `grafana` → the VPS's IPv4 address. No AAAA
-  records: the cluster is IPv4-only, and Let's Encrypt prefers IPv6 when it exists.
+- **The VM:** the `azure/` Terraform module in our `server` repo, workspace `relay`, with
+  `-var-file=relay.tfvars` (`Standard_B2s_v2`: x86, 2 vCPU, 8 GB; 64 GB disk; Ubuntu 24.04;
+  login user `devinder` with an SSH key; static IP). That repo's `docs/how-it-works/azure.md`
+  explains the settings and the price. Before the first `ssh`, compare the host key with the
+  ED25519 line cloud-init printed in the boot log (`az vm boot-diagnostics get-boot-log -g relay
+  -n relay-apps`).
+- **The network security group** (same module): inbound TCP 22, 80 and 443 only. ufw can't
+  filter ports that Kubernetes publishes (NodePorts), so this group is the only thing blocking
+  them. Check from outside, both ways: 22, 80 and 443 must answer AND Traefik's NodePorts must
+  not. Every cluster picks its own NodePorts (`kubectl -n kube-system get svc traefik`; on one.com
+  they were 30795/32338). **On Azure a port where nothing listens times out instead of refusing**,
+  exactly like a blocked one: prove "open" with something that really listens, and "blocked"
+  while something listens inside. macOS: `nc -z -G 3 <server-ip> <port>`; Linux (netcat-openbsd
+  has no `-G`, so there it fails before connecting): `nc -z -w 3 <server-ip> <port>`.
+- **get.tech DNS:** A records `@`, `api`, `cdn` and `grafana` → the server's IPv4 address. No
+  AAAA records: the cluster is IPv4-only, and Let's Encrypt prefers IPv6 when it exists. 7200 s is
+  get.tech's lowest TTL; lower it at least a day before a move. On 16 Dec some of get.tech's
+  servers kept answering the old address for hours after the change.
 
 ## 2. Base system (steps 0.3–0.7)
 
 | What | How |
 |---|---|
-| Personal users | `sudo adduser <name>` (alone), `sudo usermod -aG sudo <name>`, then `ssh-copy-id` from each laptop |
+| Personal users | `devinder` comes from Terraform with its key and sudo. Anyone else: `sudo adduser <name>` (alone), `sudo usermod -aG sudo <name>`, then `ssh-copy-id` from each laptop |
 | Updates | `sudo apt update && sudo apt full-upgrade -y`, then `sudo dpkg-reconfigure -plow unattended-upgrades` (daily security updates) |
 | SSH | `sudo install -m 644 /tmp/sshd-hardening.conf /etc/ssh/sshd_config.d/00-hardening.conf && sudo sshd -t && sudo systemctl restart ssh`. Test a new login in a second terminal before closing the first |
 | Firewall | `sudo bash /tmp/firewall.sh` |
-| Kernel | Until the AppArmor problem in [Reboots](#reboots) is solved, boot a kernel that passes the Postgres checks there (today 7.0.0-38, pinned in GRUB) |
+| Kernel | Boot a kernel that passes the Postgres checks in [Reboots](#reboots). Azure's `7.0.0-1020-azure` passes them without a pin (16 Dec); one.com needed a GRUB pin to 7.0.0-38 |
 
 ## 3. Kubernetes (steps 0.8–0.11)
 
@@ -51,10 +61,9 @@ run alone, never inside a pasted block.
 
 ## 5. GitHub settings (not in git; made with `gh`, stored by GitHub)
 
-- Ruleset `protect-main`: PR + 1 approval, approval after the last push, no force-push, no
-  deletion. Squash merges only. Required checks `api-test` and `deploy-script-test` (since
-  29 Oct). "Approval after the last push" is `require_last_push_approval: true`: an old
-  approval stays visible, but a PR can't merge until the newest push is approved.
+- Ruleset `protect-main`: PR, no force-push, no deletion. Squash merges only. Required checks
+  `api-test` and `deploy-script-test` (since 29 Oct). Until 16 Dec it also required 1 approval
+  after the last push (`require_last_push_approval: true`); with one maintainer it requires 0.
 - Environment `production`: only `main` may use it. Secret `DEPLOY_SSH_KEY`, variables
   `DEPLOY_HOST` and `DEPLOY_KNOWN_HOSTS`.
 - GHCR package `relay-api`: public, so the cluster pulls it without a password.
@@ -324,10 +333,14 @@ the Job's log line. Every check matched production exactly: the same 7 tables, m
 `20261031140445`, the same row counts in all six tables, the joins, 58 constraints, 16 indexes
 and the same delivery ids. The time grows with the database; today's is tiny.
 
-### 6g. Restore into production (not rehearsed)
+### 6g. Restore into production
 
-**Ask the other person first.** This deletes production's database. These steps are written,
-not rehearsed; stop on any failure, leaving traffic stopped until the checks pass.
+**Ask first.** This deletes production's database. Stop on any failure, leaving traffic
+stopped until the checks pass. Used for the move to Azure on 16 Dec 2026: rehearsed on the new
+server with the night's backup (0.74 s, download plus restore), then for real at the cutover with
+a backup made seconds after one.com was stopped (0.82 s). Both times every 6f check matched the
+source, and the checksum S3 returned matched the Job's log line. On a new server, steps 2 and 3
+apply to whichever server is still writing, and step 4 runs in the new server's `postgres-0`.
 
 1. Freeze merges and wait for any active deploy to finish, so no deploy scales the app back up.
    Record the chosen backup's key and VersionId from a successful Job log.
@@ -396,7 +409,10 @@ defense, and tell the other person first: the API is down for one to two minutes
   compare with the last *deployed* commit instead, or this check reports a failure after every
   docs-only merge.
 - **After:** `/version` answers again with that same commit, and `kubectl -n relay get pods`
-  shows `postgres-0` and the API pods ready. Postgres can come up after the API: the API
+  shows `postgres-0` and the API pods ready. Right after a boot, `kubectl` can still show the
+  pods from before the reboot as Running and ready (seen on 16 Dec): check that every container
+  started after the boot (`.status.containerStatuses[].state.running.startedAt` against
+  `uptime -s`) before trusting it. Postgres can come up after the API: the API
   waits for it (from step 2.6). Then three checks that a Ready pod alone doesn't prove:
   - `uname -r` shows the kernel you expected (see the pin below).
   - Postgres accepts a real login:
@@ -412,9 +428,11 @@ defense, and tell the other person first: the API is down for one to two minutes
     `kubectl exec` can get the stacked label even on 7.0.0-38, so a test `kill` from such a
     shell is refused there too.
 
-### The kernel pin (since 19 Nov 2026)
+### The kernel pin (one.com, 19 Nov to 16 Dec 2026)
 
-The server boots kernel **7.0.0-38**, not the newest one. GRUB normally starts entry 0, the
+Azure's kernel needs no pin (see the Kernel row in section 2). This section records how one.com
+was pinned, for any server where the checks above fail. One.com booted kernel **7.0.0-38**, not
+the newest one. GRUB normally starts entry 0, the
 newest kernel (`GRUB_DEFAULT=0`, with a hidden menu and no timeout, so nobody can pick at boot).
 This file, read after the cloud image's settings, overrides that:
 
