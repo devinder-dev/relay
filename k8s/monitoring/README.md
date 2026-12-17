@@ -143,12 +143,16 @@ CPU request and the node's 4 vCPU, not memory, because this stack has already ta
 
 ## Installing or upgrading
 
-The chart repositories are not configured on the server (`helm repo list` is empty), so add them
-first. These are the charts' own documented repositories; they were not read back from the server.
+Add the chart repositories first. Grafana has moved the Loki chart to its `grafana-community`
+repository: on 16 Dec 2026 the `grafana` repository only listed Loki 7.x, and `grafana/loki
+--version 20.2.2` failed with "chart not found". `helm show chart grafana-community/loki
+--version 20.2.2` shows the same chart one.com ran (appVersion 3.7.9, source
+`github.com/grafana/loki`). Alloy still comes from `grafana`.
 
 ```sh
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
 helm repo add grafana https://grafana.github.io/helm-charts
+helm repo add grafana-community https://grafana-community.github.io/helm-charts
 helm repo update
 ```
 
@@ -159,7 +163,7 @@ helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
   --namespace monitoring --create-namespace --version 92.17.1 \
   -f kube-prometheus-stack-values.yaml
 
-helm upgrade --install loki grafana/loki \
+helm upgrade --install loki grafana-community/loki \
   --namespace monitoring --version 20.2.2 -f loki-values.yaml
 
 helm upgrade --install alloy grafana/alloy \

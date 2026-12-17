@@ -10,6 +10,7 @@ Chas Academy's "Avancerad fullstackutveckling, test och DevOps".
 
 - **Team:** Devinder Singh (backend + infrastructure) and Abdikhani Mohamed (frontend + quality).
   Every PR is reviewed by the other person. Both must be able to explain the whole system.
+  After the grades, Abdikhani left the project; since 16 Dec 2026 Devinder maintains Relay alone.
 - **Dates:** Tenta 4 Wed 28 Oct · G target around Sat 31 Oct · **oral defense Wed 4 Nov
   (live demo)** · code submission Sun 8 Nov.
 - **Strategy:** a **walking skeleton** first (a tiny API that the pipeline deploys to production,
@@ -33,7 +34,7 @@ Chas Academy's "Avancerad fullstackutveckling, test och DevOps".
 - **Docs over memory.** Check current official docs for Bun, Fastify, cert-manager, k3s and so on
   instead of guessing APIs.
 - **By code, not by clicking.** Manifests, scripts, Terraform and `gh` wherever an API exists.
-  Web panels only where none does (one.com VPS, get.tech DNS).
+  Web panels only where none does (get.tech DNS).
 - **Decisions are written down** in `docs/decisions/` (one short record per choice).
 - **Security scans.** Scan new security-sensitive code (auth, SQL, signing, webhooks, user input)
   with Snyk where available, and fix findings before the PR.
@@ -117,7 +118,7 @@ Both the API and the dashboard follow it; changes to it go through a PR first.
 | CI/CD | GitHub Actions: test → build → push → deploy over SSH as a `deploy` user with a forced command (port 6443 stays closed), then check `/version` | Self-hosted runner, opening 6443, Argo CD |
 | Observability | Slim kube-prometheus-stack + Loki + Alloy (Promtail is end-of-life); Grafana Cloud free tier as fallback | Datadog |
 | Backups | Nightly CronJob: `pg_dump` → **Amazon S3** (eu-north-1), one timed restore | Volume snapshots, R2, B2 |
-| IaC | Kubernetes YAML and scripts in git; **Terraform only for the S3 backup bucket** and its IAM user | Terraform for everything (no provider for one.com or get.tech; Helm via Terraform needs 6443) |
+| IaC | Kubernetes YAML and scripts in git; **Terraform for the S3 backup bucket** and its IAM user, and since 16 Dec for the Azure VM (our `server` repo, [decision 0009](decisions/0009-move-to-azure-for-students.md)) | Terraform for everything (no provider for one.com or get.tech; Helm via Terraform needs 6443) |
 | Scaling / zero downtime | An HPA on the API (`k8s/platform/api-hpa.yaml`, applied by hand): 2–4 pods at 70 % of the 100m CPU request, up 2 pods per 30 s, down 1 per minute after 5 minutes of calm. The API Deployment has no `replicas:` (the HPA owns the count); workers and dashboard are fixed at 2. RollingUpdate maxUnavailable 0, readiness probe, preStop sleep, graceful SIGTERM | KEDA (stretch), blue-green |
 
 **Left out on purpose:** rate limiting per IP (Traefik sees every client as `10.42.0.1`),
@@ -126,21 +127,27 @@ encrypting the signing-secret column (we protect the backups instead), OpenAPI t
 
 ## Infrastructure facts
 
-- **VPS:** one.com, Ubuntu 26.04, 4 vCPU / 8 GB / 200 GB, hostname `cloud-server-10692294`.
-- **Kernel:** pinned to 7.0.0-38 since 19 Nov. Kernel 7.0.0-43 made AppArmor block the signals
-  Postgres's processes send each other, and Postgres froze. The pin, its checks and how to remove
-  it: [`infra/server/README.md`](../infra/server/README.md), "Reboots".
-- **Access:** personal users `devinder` and `abdikhani`, SSH keys only, no root login.
-  Log in with `ssh relay` (alias in each person's `~/.ssh/config`). `administrator` is
-  one.com's default account, kept as a backup.
-- **Firewalls:** two layers. one.com's network firewall (web panel) allows only TCP 22, 80 and
-  443 over IPv4, and nothing over IPv6. ufw on the server allows 22, 80, 443 and the k3s
-  networks 10.42.0.0/16 and 10.43.0.0/16. ufw can't filter ports that Kubernetes publishes
-  itself (NodePorts, such as Traefik's 30795 and 32338), so only one.com's firewall blocks
-  those. It must never get an "All" rule again (it had one until 29 Oct). Check from outside,
-  both ways: `443` must answer AND `30795` must not. A check that only expects a failure can't
-  tell a blocked port from a broken command. macOS: `nc -z -G 3 81.88.23.71 <port>`;
-  Linux (netcat-openbsd has no `-G`): `nc -z -w 3 81.88.23.71 <port>`.
+- **Server (since 16 Dec 2026):** an Azure for Students VM, `relay-apps` in Sweden Central,
+  `Standard_B2s_v2` (x86, 2 vCPU / 8 GB) with a 64 GB disk, Ubuntu 24.04, public IP
+  `135.116.85.0`. Made with Terraform in our `server` repo (`azure/`, workspace `relay`);
+  why: [decision 0009](decisions/0009-move-to-azure-for-students.md). Until then a one.com VPS
+  (`81.88.23.71`, 4 vCPU / 8 GB), whose subscription ends on 22 Dec.
+- **Kernel:** Azure's `7.0.0-1020-azure`, not pinned: the 19 Nov AppArmor problem doesn't occur
+  on it (checked 16 Dec: real logins, a checkpoint and a reload, 0 Postgres signal denials). On
+  one.com, kernel 7.0.0-43 made AppArmor block the signals Postgres's processes send each other,
+  and Postgres froze; that server was pinned to 7.0.0-38. Checks and history:
+  [`infra/server/README.md`](../infra/server/README.md), "Reboots".
+- **Access:** the personal user `devinder`, created by Terraform with an SSH key; keys only, no
+  root login. Log in with `ssh relay` (alias in `~/.ssh/config`).
+- **Firewalls:** two layers. Azure's network security group (Terraform) allows only inbound TCP
+  22, 80 and 443. ufw on the server allows 22, 80, 443 and the k3s networks 10.42.0.0/16 and
+  10.43.0.0/16. ufw can't filter ports that Kubernetes publishes itself (NodePorts: Traefik's are
+  30634 and 30714 on this cluster; every cluster picks its own, see
+  `kubectl -n kube-system get svc traefik`), so only the network security group blocks those.
+  Check from outside, both ways: `443` must answer AND a NodePort must not. On Azure a port
+  where nothing listens times out just like a blocked one, so prove "open" with something
+  that really listens. macOS: `nc -z -G 3 135.116.85.0 <port>`; Linux (netcat-openbsd has no
+  `-G`): `nc -z -w 3 135.116.85.0 <port>`.
 - **kubectl:** only on the server (`ssh relay`, then `kubectl …`). Port 6443 stays closed.
 - **Deploy path:** GitHub Actions (environment `production`, main only) logs in as the Linux
   user `deploy`, whose key can only start `/usr/local/bin/relay-deploy`. The script deploys a
@@ -148,12 +155,11 @@ encrypting the signing-secret column (we protect the backups instead), OpenAPI t
   only, no Secrets). Which folder is applied how: [`k8s/README.md`](../k8s/README.md).
 - **Two replicas, one node:** the API runs 2 pods behind Traefik (up to 4 under load). That
   gives zero-downtime rollouts and protection against one crashing process. It is **not** high
-  availability: if the VPS goes down, everything is down.
+  availability: if the server goes down, everything is down.
 - **Domain:** `myrelay.tech`, DNS at get.tech. A records for `@`, `api`, `cdn` (the live Relay
-  dashboard) and `grafana` (the ops dashboard: metrics and logs) point to `81.88.23.71`. The
-  additional dashboard hostname `https://myrelay.tech` is served after this PR is merged and
-  deployed. **No AAAA records**:
-  the cluster is IPv4-only, and Let's Encrypt prefers IPv6 when it exists.
+  dashboard, also served on `https://myrelay.tech`) and `grafana` point to `135.116.85.0`, with
+  TTL 7200, get.tech's lowest. Grafana itself has no public route (SSH tunnel only).
+  **No AAAA records**: the cluster is IPv4-only, and Let's Encrypt prefers IPv6 when it exists.
 - **HTTP → HTTPS:** `k8s/platform/traefik-config.yaml` (a HelmChartConfig) redirects port 80 to
   443 for every host with a permanent redirect (301 for GET, 308 for other methods, so a POST
   keeps its method and body), except `/.well-known/acme-challenge/`, so certificate checks
@@ -161,9 +167,10 @@ encrypting the signing-secret column (we protect the backups instead), OpenAPI t
 
 ## Git workflow
 
-- `main` is protected: changes only through a PR with 1 approval from the other person,
-  no force-pushes, no deletion, and the required checks `api-test` and `deploy-script-test`
-  must be green. An approval only counts for the newest push.
+- `main` is protected: changes only through a PR, no force-pushes, no deletion, and the
+  required checks `api-test` and `deploy-script-test` must be green. Until 16 Dec a PR also
+  needed 1 approval from the other person, counted only for the newest push; with one
+  maintainer that rule is off.
 - Branch names: `feat/…`, `fix/…`, `docs/…`, `infra/…`, `test/…`.
 - Commit messages: `type: short summary` (for example `docs: add team context`).
 - Small PRs, squash-merge, delete the branch after merging.
@@ -252,3 +259,13 @@ a real fix for newer kernels is open. Details in `infra/server/README.md`, "Rebo
 The plan in order: 1 walking skeleton · 2 database foundation · 3 core API · 4 worker ·
 5 dashboard on cdn (Abdikhani, in parallel) · 6 backups + Terraform (Abdikhani, in parallel) ·
 7 metrics and logs (Abdikhani, in parallel) · 8 VG under load · 9 docs and defense · 10 submit.
+
+16 Dec, **moved to Azure** ([decision 0009](decisions/0009-move-to-azure-for-students.md)), because
+one.com's subscription ends on 22 Dec and Oracle had no free capacity. The new server was rebuilt
+from this repository and rehearsed first: Secrets and certificates copied (never shown), the
+nightly backup restored by VersionId in 0.74 s with every count and id equal, a deploy by hand,
+outside checks with valid HTTPS before any DNS change, and a reboot with data on it. The cutover:
+one.com stopped, a final backup restored on Azure in 0.82 s and checked against one.com, Azure
+started, DNS and the deploy key switched. The API was down for about one minute. A webhook then
+went through the new worker (500, 500, 200, signatures valid), and Azure's own nightly backup ran
+the next night.
