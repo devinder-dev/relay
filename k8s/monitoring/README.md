@@ -70,6 +70,14 @@ remain distinct from delivered notifications.
 sidecar. It uses the existing Prometheus datasource (`uid: prometheus`); Loki remains the place to
 inspect individual delivery logs.
 
+`grafana-application-health-dashboard.yaml` is "Relay | Application Health" (uid `ad8chst`), the
+dashboard Abdikhani built in Grafana's UI on 23 Nov to show request rate, database health, p95
+latency, hours since the last backup, delivery outcomes and 5xx rate. It lived only in the old
+server's Grafana database until it was exported on 16 Dec 2026, so a rebuild had lost it; now the
+sidecar provisions it like the overview. Three fixes came with it: the "Unhealthy" mapping was keyed
+on the letter `o`, so a failing database check never showed it; latency is in seconds; and backup age
+is in hours with a red line at 27 h, where `RelayBackupOverdue` fires.
+
 Apply the platform NetworkPolicy first, then deploy the application commit that exposes its metrics
 ports, and finally apply the ServiceMonitors, rules, and dashboard as an administrator. The CI
 deployer intentionally has no custom-resource permissions:
@@ -83,6 +91,7 @@ ssh relay 'kubectl --kubeconfig ~/.kube/config apply --dry-run=server -f -' < k8
 ssh relay 'kubectl --kubeconfig ~/.kube/config apply -f -' < k8s/monitoring/relay-servicemonitors.yaml
 ssh relay 'kubectl --kubeconfig ~/.kube/config apply -f -' < k8s/monitoring/relay-alert-rules.yaml
 ssh relay 'kubectl --kubeconfig ~/.kube/config apply -f -' < k8s/monitoring/grafana-relay-dashboard.yaml
+ssh relay 'kubectl --kubeconfig ~/.kube/config apply -f -' < k8s/monitoring/grafana-application-health-dashboard.yaml
 ```
 
 After the application commit is deployed, verify targets and rules rather than assuming the
@@ -113,6 +122,7 @@ part of an alert rollback.
 ```sh
 # Roll back the application commit through relay-deploy first.
 ssh relay 'kubectl --kubeconfig ~/.kube/config delete -f -' < k8s/monitoring/grafana-relay-dashboard.yaml
+ssh relay 'kubectl --kubeconfig ~/.kube/config delete -f -' < k8s/monitoring/grafana-application-health-dashboard.yaml
 ssh relay 'kubectl --kubeconfig ~/.kube/config delete -f -' < k8s/monitoring/relay-servicemonitors.yaml
 ssh relay 'kubectl --kubeconfig ~/.kube/config delete -f -' < k8s/monitoring/relay-alert-rules.yaml
 # After the application rollback, only when the Service is no longer in its manifests:
